@@ -31,3 +31,13 @@ sync_pairs:
       - "*.log"
     checksum: false
     bandwidth_limit: null
+
+# Pipelines run an ordered list of sync pairs one after another (never in parallel).
+# Manage them from the "Pipeline Jobs" page in the web UI.
+# pipelines:
+#   - id: "nightly-backup"
+#     name: "Nightly Backup"
+#     steps:                    # sync pair IDs, run top to bottom
+#       - "manga-cbz-backup"
+#       - "documents-backup"
+#     stop_on_failure: false    # true = skip remaining steps if one fails

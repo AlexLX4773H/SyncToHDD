@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+
+{% block title %}{% if is_new %}New Pipeline{% else %}Edit {{ pipeline.name }}{% endif %}{% endblock %}
+{% block header_title %}{% if is_new %}New Pipeline{% else %}Edit Pipeline{% endif %}{% endblock %}
+
+{% block header_actions %}
+  <a href="/pipelines" class="btn btn-secondary">Cancel</a>
+{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width: 800px; margin: 0 auto;">
+  {% if error %}
+  <div class="form-banner form-banner-error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  {% if not pairs %}
+  <div class="form-banner form-banner-info">
+    A pipeline is built from sync pairs, and none are configured yet.
+    <a href="/pairs/new">Add a sync pair</a> first.
+  </div>
+  {% endif %}
+
+  <form action="/pipelines/save" method="POST" id="pipeline-form">
+    <input type="hidden" name="id" value="{{ pipeline.id if pipeline and pipeline.id else '' }}">
+
+    <div class="form-group">
+      <label class="form-label" for="input-pipeline-name">Pipeline Name *</label>
+      <input type="text" id="input-pipeline-name" name="name" class="form-input" placeholder="e.g. Nightly Manga Backup"
+        value="{{ pipeline.name if pipeline else '' }}" required>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="pipeline-add-select">Steps (run top to bottom) *</label>
+      <ol class="pipeline-builder-list" id="pipeline-steps-list"></ol>
+      <div class="pipeline-builder-empty" id="pipeline-steps-empty">No steps yet. Add a sync pair below.</div>
+
+      <div class="pipeline-add-row">
+        <select id="pipeline-add-select" class="form-select" {% if not pairs %}disabled{% endif %}>
+          {% for p in pairs %}
+          <option value="{{ p.id }}">{{ p.name }}</option>
+          {% endfor %}
+        </select>
+        <button type="button" class="btn btn-secondary" id="btn-pipeline-add-step" onclick="pipelineAddStep()" {% if not pairs %}disabled{% endif %}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          Add Step
+        </button>
+      </div>
+      <div class="form-help">
+        Steps run one after another, never in parallel. Use the arrows to change the order. The same pair can be added more than once.
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-check">
+        <input type="checkbox" name="stop_on_failure" value="true" {% if pipeline and pipeline.stop_on_failure %}checked{% endif %}>
+        <span style="font-weight: 500; color: #fff;">Stop on failure</span>
+      </label>
+      <div class="form-help" style="margin-left: 28px;">
+        When a step fails, skip the remaining steps of this pipeline run. When off, a failed step is logged and the next step still runs.
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <a href="/pipelines" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-primary" id="btn-save-pipeline">
+        {% if is_new %}Create Pipeline{% else %}Save Changes{% endif %}
+      </button>
+    </div>
+  </form>
+</div>
+
+<script>
+  window.__pipelinePairs = {{ pairs_json | tojson }};
+  window.__pipelineInitialSteps = {{ (pipeline.steps if pipeline else []) | tojson }};
+</script>
+{% endblock %}

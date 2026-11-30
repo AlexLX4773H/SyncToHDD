@@ -87,6 +87,21 @@ class SyncPairConfig(BaseModel):
                 self.id = base_slug
         return self.id
 
+class PipelineConfig(BaseModel):
+    id: str = Field(default="", description="Unique identifier for the pipeline")
+    name: str = Field(..., description="Human-readable name")
+    steps: List[str] = Field(default_factory=list, description="Ordered sync pair IDs to run one after another")
+    stop_on_failure: bool = Field(
+        default=False,
+        description="If true, a failed step drops the remaining steps of that pipeline run",
+    )
+
+    def ensure_id(self, existing_pipelines: Optional[List["PipelineConfig"]] = None) -> str:
+        if not self.id:
+            existing_ids = {p.id for p in (existing_pipelines or []) if p is not self}
+            self.id = generate_unique_pair_id(self.name or "pipeline", existing_ids)
+        return self.id
+
 class ServerConfig(BaseModel):
     host: str = Field(default="0.0.0.0", description="Bind host")
     port: int = Field(default=6060, description="Web server port")
@@ -99,12 +114,49 @@ class AppConfig(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     sync_pairs: List[SyncPairConfig] = Field(default_factory=list)
+    pipelines: List[PipelineConfig] = Field(default_factory=list)
 
     def get_pair_by_id(self, pair_id: str) -> Optional[SyncPairConfig]:
         for pair in self.sync_pairs:
             if pair.id == pair_id or pair.name == pair_id:
                 return pair
         return None
+
+    def get_pipeline_by_id(self, pipeline_id: str) -> Optional[PipelineConfig]:
+        for pipeline in self.pipelines:
+            if pipeline.id == pipeline_id or pipeline.name == pipeline_id:
+                return pipeline
+        return None
+
+    def get_sorted_pipelines(self) -> List[PipelineConfig]:
+        return sorted(self.pipelines, key=lambda p: (p.name.lower(), p.id.lower()))
+
+    def find_unknown_steps(self, steps: List[str]) -> List[str]:
+        """Return step IDs that don't match any configured sync pair (by exact ID)."""
+        known_ids = {p.id for p in self.sync_pairs}
+        return [s for s in steps if s not in known_ids]
+
+    def pipeline_error(self, pipeline: PipelineConfig) -> Optional[str]:
+        """Normalize a pipeline's name/steps in place and return a validation error, or None if valid."""
+        pipeline.name = (pipeline.name or "").strip()
+        pipeline.steps = [s.strip() for s in pipeline.steps if s and s.strip()]
+        if not pipeline.name:
+            return "Pipeline name is required"
+        if not pipeline.steps:
+            return "A pipeline needs at least one step"
+        unknown = self.find_unknown_steps(pipeline.steps)
+        if unknown:
+            return f"Unknown sync pair ID(s) in steps: {', '.join(unknown)}"
+        return None
+
+    def remove_pair_from_pipelines(self, pair_id: str) -> int:
+        """Strip a sync pair from every pipeline's steps. Returns number of steps removed."""
+        removed = 0
+        for pipeline in self.pipelines:
+            before = len(pipeline.steps)
+            pipeline.steps = [s for s in pipeline.steps if s != pair_id]
+            removed += before - len(pipeline.steps)
+        return removed
 
     def get_sorted_pairs(self, sort_by: str = "name", order: str = "asc") -> List[SyncPairConfig]:
         return sort_sync_pairs(self.sync_pairs, sort_by=sort_by, order=order)
@@ -177,6 +229,8 @@ def load_config(config_path: Optional[str] = None) -> AppConfig:
                 cfg = AppConfig(**data)
                 for pair in cfg.sync_pairs:
                     pair.ensure_id()
+                for pipeline in cfg.pipelines:
+                    pipeline.ensure_id(cfg.pipelines)
                 try:
                     save_config(cfg, str(target_path))
                 except Exception:
@@ -190,6 +244,8 @@ def load_config(config_path: Optional[str] = None) -> AppConfig:
     config = AppConfig(**data)
     for pair in config.sync_pairs:
         pair.ensure_id()
+    for pipeline in config.pipelines:
+        pipeline.ensure_id(config.pipelines)
     return config
 
 def save_config(config: AppConfig, config_path: Optional[str] = None) -> None:
@@ -199,5 +255,8 @@ def save_config(config: AppConfig, config_path: Optional[str] = None) -> None:
         target_path = target_path / "config.yaml"
     target_path.parent.mkdir(parents=True, exist_ok=True)
     dict_data = config.model_dump()
+    if not dict_data.get("pipelines"):
+        # Keep configs without pipelines free of an empty `pipelines: []` key
+        dict_data.pop("pipelines", None)
     with open(target_path, "w", encoding="utf-8") as f:
         yaml.safe_dump(dict_data, f, sort_keys=False, default_flow_style=False)

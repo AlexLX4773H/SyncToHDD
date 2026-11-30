@@ -40,6 +40,9 @@ class SyncProgressEvent:
     message: str = ""
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     queue_length: int = 0
+    pipeline_name: Optional[str] = None
+    pipeline_step: int = 0
+    pipeline_total: int = 0
 
 @dataclass
 class SyncSummary:

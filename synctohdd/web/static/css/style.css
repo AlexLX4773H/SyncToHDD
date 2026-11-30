@@ -1921,3 +1921,186 @@ a:hover {
   }
 }
 
+/* ==========================================================================
+   Pipeline Jobs
+   ========================================================================== */
+.pipelines-intro {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  max-width: 640px;
+}
+
+.badge-pipeline {
+  background: rgba(168, 85, 247, 0.15);
+  color: #d8b4fe;
+  border: 1px solid rgba(168, 85, 247, 0.3);
+  white-space: nowrap;
+}
+
+.active-run-pipeline {
+  margin-top: 4px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: #d8b4fe;
+}
+
+/* Ordered step chips on the pipelines list */
+.pipeline-steps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.pipeline-steps li + li::before {
+  content: "\2192";
+  color: var(--text-muted);
+  margin-right: 6px;
+}
+
+.pipeline-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.pipeline-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: rgba(99, 102, 241, 0.18);
+  border: 1px solid rgba(99, 102, 241, 0.38);
+  color: #a5b4fc;
+  font-weight: 700;
+  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.pipeline-step-chip.missing {
+  color: #fca5a5;
+}
+
+.pipeline-step-chip.missing .pipeline-step-num,
+.pipeline-step-row.missing .pipeline-step-num {
+  background: var(--status-danger-bg);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+/* Step builder on the pipeline form */
+.pipeline-builder-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.pipeline-step-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.pipeline-step-row.missing {
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.pipeline-step-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pipeline-step-name {
+  color: #fff;
+  font-size: 0.92rem;
+}
+
+.pipeline-step-paths {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pipeline-step-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pipeline-builder-empty {
+  padding: 14px;
+  margin-bottom: 10px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.pipeline-add-row {
+  display: flex;
+  gap: 10px;
+}
+
+.pipeline-add-row .form-select {
+  flex: 1;
+}
+
+.form-banner {
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  border-radius: var(--radius-md);
+  font-size: 0.9rem;
+}
+
+.form-banner a {
+  color: #a5b4fc;
+}
+
+.form-banner-error {
+  background: var(--status-danger-bg);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+.form-banner-info {
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  color: #cbd5e1;
+}
+
+@media (max-width: 640px) {
+  .pipeline-step-row {
+    flex-wrap: wrap;
+  }
+  .pipeline-step-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .pipeline-add-row {
+    flex-direction: column;
+  }
+}

@@ -2,14 +2,22 @@ import math
 from pathlib import Path
 from datetime import datetime, timezone
 import humanize
-from typing import Optional
+from typing import Optional, List
 from fastapi import APIRouter, Request, Depends, Form, HTTPException
 
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from synctohdd.config import load_config, save_config, SyncPairConfig, generate_duplicate_name, sort_sync_pairs
+from synctohdd.config import (
+    load_config,
+    save_config,
+    SyncPairConfig,
+    PipelineConfig,
+    AppConfig,
+    generate_duplicate_name,
+    sort_sync_pairs,
+)
 from synctohdd.db.database import get_db
 from synctohdd.db import crud
 from synctohdd.engine.manager import sync_manager
@@ -267,6 +275,103 @@ async def pair_save_action(
 
     save_config(config)
     return RedirectResponse(url="/pairs", status_code=303)
+
+@router.get("/pipelines", response_class=HTMLResponse)
+async def pipelines_view(request: Request):
+    """Render pipeline management view: each pipeline with its ordered steps resolved to pairs."""
+    config = load_config()
+    pair_map = {p.id: p for p in config.sync_pairs}
+    rows = [
+        {
+            "pipeline": pl,
+            "steps": [{"id": step_id, "pair": pair_map.get(step_id)} for step_id in pl.steps],
+        }
+        for pl in config.get_sorted_pipelines()
+    ]
+
+    return templates.TemplateResponse(
+        request=request,
+        name="pipelines.html",
+        context={
+            "rows": rows,
+            "sync_status": sync_manager.get_status(),
+            "active_tab": "pipelines",
+        },
+    )
+
+def render_pipeline_form(
+    request: Request,
+    config: AppConfig,
+    pipeline: Optional[PipelineConfig],
+    is_new: bool,
+    error: Optional[str] = None,
+):
+    """Render the pipeline create/edit form (re-rendered with an error banner on invalid submit)."""
+    pairs = sort_sync_pairs(config.sync_pairs, sort_by="name", order="asc")
+    return templates.TemplateResponse(
+        request=request,
+        name="pipeline_form.html",
+        context={
+            "pipeline": pipeline,
+            "is_new": is_new,
+            "error": error,
+            "pairs": pairs,
+            "pairs_json": [
+                {"id": p.id, "name": p.name, "source": p.source, "destination": p.destination}
+                for p in pairs
+            ],
+            "sync_status": sync_manager.get_status(),
+            "active_tab": "pipelines",
+        },
+        status_code=400 if error else 200,
+    )
+
+@router.get("/pipelines/new", response_class=HTMLResponse)
+async def pipeline_new_view(request: Request):
+    """Render form to create a new pipeline."""
+    return render_pipeline_form(request, load_config(), pipeline=None, is_new=True)
+
+@router.get("/pipelines/{pipeline_id}/edit", response_class=HTMLResponse)
+async def pipeline_edit_view(pipeline_id: str, request: Request):
+    """Render form to edit an existing pipeline."""
+    config = load_config()
+    pipeline = config.get_pipeline_by_id(pipeline_id)
+    if not pipeline:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    return render_pipeline_form(request, config, pipeline=pipeline, is_new=False)
+
+@router.post("/pipelines/save")
+async def pipeline_save_action(
+    request: Request,
+    id: str = Form(""),
+    name: str = Form(""),
+    steps: List[str] = Form([]),
+    stop_on_failure: bool = Form(False),
+):
+    """Handle creation or update of a pipeline."""
+    config = load_config()
+    pipeline_id = id.strip()
+    pipeline = PipelineConfig(
+        id=pipeline_id,
+        name=name,
+        steps=steps,
+        stop_on_failure=bool(stop_on_failure),
+    )
+
+    error = config.pipeline_error(pipeline)
+    if error:
+        return render_pipeline_form(request, config, pipeline=pipeline, is_new=not pipeline_id, error=error)
+
+    existing = config.get_pipeline_by_id(pipeline_id) if pipeline_id else None
+    if existing:
+        pipeline.id = existing.id
+        config.pipelines[config.pipelines.index(existing)] = pipeline
+    else:
+        pipeline.ensure_id(config.pipelines)
+        config.pipelines.append(pipeline)
+
+    save_config(config)
+    return RedirectResponse(url="/pipelines", status_code=303)
 
 @router.get("/active", response_class=HTMLResponse)
 async def active_run_view(request: Request):

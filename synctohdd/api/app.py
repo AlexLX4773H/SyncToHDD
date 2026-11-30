@@ -8,6 +8,7 @@ from synctohdd.config import load_config
 from synctohdd.db.database import init_db
 from synctohdd.api.routes_pairs import router as pairs_router
 from synctohdd.api.routes_sync import router as sync_router
+from synctohdd.api.routes_pipelines import router as pipelines_router
 from synctohdd.api.routes_runs import router as runs_router
 from synctohdd.api.routes_events import router as events_router
 from synctohdd.api.routes_system import router as system_router
@@ -51,6 +52,7 @@ def create_app() -> FastAPI:
     # API Routes
     app.include_router(pairs_router)
     app.include_router(sync_router)
+    app.include_router(pipelines_router)
     app.include_router(runs_router)
     app.include_router(events_router)
     app.include_router(system_router)

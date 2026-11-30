@@ -239,6 +239,9 @@
               <div style="font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px;">
                 Waiting in queue (position #{{ q_job.position }})
               </div>
+              {% if q_job.pipeline_name %}
+              <span class="badge badge-pipeline" style="margin-top: 4px;">Pipeline: {{ q_job.pipeline_name }} &middot; step {{ q_job.step_index }}/{{ q_job.step_total }}</span>
+              {% endif %}
             </td>
             <td style="color: var(--text-secondary); font-size: 0.85rem;">
               {{ q_job.enqueued_at[0:10] + ' ' + q_job.enqueued_at[11:16] if q_job.enqueued_at and q_job.enqueued_at | length >= 16 else 'Waiting' }}

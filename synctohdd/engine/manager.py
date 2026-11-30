@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any, Set
-from synctohdd.config import AppConfig, SyncPairConfig, load_config
+from synctohdd.config import AppConfig, SyncPairConfig, PipelineConfig, load_config
 from synctohdd.db.database import get_session_factory
 from synctohdd.db import crud
 from synctohdd.engine.base import BaseSyncBackend, SyncProgressEvent, SyncSummary
@@ -24,6 +24,30 @@ class QueuedSyncJob:
     dry_run: bool
     enqueued_at: datetime
     pair_config: Optional[SyncPairConfig] = None
+    # Pipeline context (set only for jobs queued by a pipeline run)
+    pipeline_id: Optional[str] = None
+    pipeline_name: Optional[str] = None
+    pipeline_run_id: Optional[str] = None
+    step_index: int = 0
+    step_total: int = 0
+    stop_on_failure: bool = False
+
+    def to_dict(self, position: int) -> Dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "pair_id": self.pair_id,
+            "pair_name": self.pair_name,
+            "source": self.source,
+            "destination": self.destination,
+            "dry_run": self.dry_run,
+            "enqueued_at": self.enqueued_at.isoformat(),
+            "position": position,
+            "pipeline_id": self.pipeline_id,
+            "pipeline_name": self.pipeline_name,
+            "pipeline_run_id": self.pipeline_run_id,
+            "step_index": self.step_index,
+            "step_total": self.step_total,
+        }
 
 class SyncManager:
     """Singleton coordinator for scheduling, running, and broadcasting sync operations."""
@@ -35,6 +59,7 @@ class SyncManager:
         self.active_run_id: Optional[str] = None
         self.active_pair_id: Optional[str] = None
         self.active_pair_name: Optional[str] = None
+        self.active_job: Optional[QueuedSyncJob] = None
         self._cancel_flag = threading.Event()
         self.latest_event: Optional[SyncProgressEvent] = None
         self._listeners: Set[asyncio.Queue] = set()
@@ -118,25 +143,24 @@ class SyncManager:
     def get_status(self) -> Dict[str, Any]:
         """Return current status dictionary for API and UI."""
         with self._lock:
-            queue_items = [
-                {
-                    "job_id": job.job_id,
-                    "pair_id": job.pair_id,
-                    "pair_name": job.pair_name,
-                    "source": job.source,
-                    "destination": job.destination,
-                    "dry_run": job.dry_run,
-                    "enqueued_at": job.enqueued_at.isoformat(),
-                    "position": idx + 1,
+            queue_items = [job.to_dict(idx + 1) for idx, job in enumerate(self._queue)]
+            active = self.active_job
+            active_pipeline = None
+            if active and active.pipeline_run_id:
+                active_pipeline = {
+                    "id": active.pipeline_id,
+                    "name": active.pipeline_name,
+                    "run_id": active.pipeline_run_id,
+                    "step": active.step_index,
+                    "total": active.step_total,
                 }
-                for idx, job in enumerate(self._queue)
-            ]
             return {
                 "is_running": self.is_running or self.is_batch_running or bool(self._queue),
                 "is_batch_running": self.is_batch_running or bool(self._queue),
                 "active_run_id": self.active_run_id,
                 "active_pair_id": self.active_pair_id,
                 "active_pair_name": self.active_pair_name,
+                "active_pipeline": active_pipeline,
                 "backend": self.get_backend_name(),
                 "queue": queue_items,
                 "queue_length": len(self._queue),
@@ -229,22 +253,126 @@ class SyncManager:
         logger.info(f"Cleared {count} job(s) from sync queue")
         return count
 
+    async def enqueue_pipeline(
+        self,
+        pipeline: PipelineConfig,
+        dry_run: bool = False,
+        config: Optional[AppConfig] = None,
+    ) -> Dict[str, Any]:
+        """Append every step of a pipeline to the queue, in order, and start it if the engine is idle.
+
+        Unlike single-pair queueing, steps are never de-duplicated against jobs already in the
+        queue, so a pipeline always runs exactly the steps it defines, in its own order.
+        """
+        cfg = config or load_config()
+        resolved: List[SyncPairConfig] = []
+        skipped: List[str] = []
+        for step_id in pipeline.steps:
+            pair = cfg.get_pair_by_id(step_id)
+            if pair:
+                resolved.append(pair)
+            else:
+                skipped.append(step_id)
+
+        if skipped:
+            logger.warning(f"Pipeline '{pipeline.name}': skipping unknown sync pair(s): {', '.join(skipped)}")
+        if not resolved:
+            raise ValueError(f"Pipeline '{pipeline.name}' has no runnable steps")
+
+        pipeline_run_id = str(uuid.uuid4())
+        total = len(resolved)
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            engine_running = self.is_running
+            first_position = len(self._queue) + 1
+            for idx, pair in enumerate(resolved, start=1):
+                self._queue.append(
+                    QueuedSyncJob(
+                        job_id=str(uuid.uuid4()),
+                        pair_id=pair.id,
+                        pair_name=pair.name,
+                        source=pair.source,
+                        destination=pair.destination,
+                        dry_run=dry_run,
+                        enqueued_at=now,
+                        pair_config=pair,
+                        pipeline_id=pipeline.id,
+                        pipeline_name=pipeline.name,
+                        pipeline_run_id=pipeline_run_id,
+                        step_index=idx,
+                        step_total=total,
+                        stop_on_failure=pipeline.stop_on_failure,
+                    )
+                )
+            self.is_batch_running = True
+
+        mode = "dry run" if dry_run else "live"
+        logger.info(
+            f"Pipeline '{pipeline.name}' queued: {total} step(s), {mode} "
+            f"(stop_on_failure={pipeline.stop_on_failure}, pipeline_run_id={pipeline_run_id})"
+        )
+        self._broadcast_status()
+
+        if not engine_running:
+            await self._process_next_in_queue()
+
+        started = not engine_running and first_position == 1
+        if started:
+            message = f"Pipeline '{pipeline.name}' started: {total} step(s) will run one after another"
+        else:
+            message = f"Pipeline '{pipeline.name}' queued: {total} step(s) starting at queue position #{first_position}"
+        if skipped:
+            message += f" ({len(skipped)} unknown step(s) skipped)"
+
+        return {
+            "status": "started" if started else "queued",
+            "pipeline_id": pipeline.id,
+            "pipeline_name": pipeline.name,
+            "pipeline_run_id": pipeline_run_id,
+            "dry_run": dry_run,
+            "steps_queued": total,
+            "skipped_steps": skipped,
+            "queue_position": 0 if started else first_position,
+            "message": message,
+        }
+
+    def _abort_pipeline_run(self, pipeline_run_id: str) -> int:
+        """Drop every still-queued step that belongs to one pipeline run. Returns count removed."""
+        with self._lock:
+            before = len(self._queue)
+            self._queue = [j for j in self._queue if j.pipeline_run_id != pipeline_run_id]
+            removed = before - len(self._queue)
+            if not self._queue:
+                self.is_batch_running = False
+
+        if removed:
+            self._broadcast_status()
+        return removed
+
+    def _finish_pipeline_step(self, job: QueuedSyncJob, status: str) -> Optional[str]:
+        """Log a finished pipeline step, apply stop-on-failure, and return a note for the live stream."""
+        step_label = f"Pipeline '{job.pipeline_name}' step {job.step_index}/{job.step_total} ('{job.pair_name}')"
+        logger.info(f"{step_label} finished: {status}")
+
+        if status == "failed" and job.stop_on_failure:
+            skipped = self._abort_pipeline_run(job.pipeline_run_id)
+            logger.warning(
+                f"Pipeline '{job.pipeline_name}' stopped after step {job.step_index}/{job.step_total} failed; "
+                f"skipped {skipped} remaining step(s)"
+            )
+            return f"Pipeline '{job.pipeline_name}' stopped (stop on failure); {skipped} remaining step(s) skipped"
+
+        with self._lock:
+            remaining = sum(1 for j in self._queue if j.pipeline_run_id == job.pipeline_run_id)
+        if remaining == 0:
+            logger.info(f"Pipeline '{job.pipeline_name}' finished ({job.step_total} step(s))")
+            return f"Pipeline '{job.pipeline_name}' finished"
+        return None
+
     def get_queue(self) -> List[Dict[str, Any]]:
         """Return list of currently queued sync jobs with order positions."""
         with self._lock:
-            return [
-                {
-                    "job_id": job.job_id,
-                    "pair_id": job.pair_id,
-                    "pair_name": job.pair_name,
-                    "source": job.source,
-                    "destination": job.destination,
-                    "dry_run": job.dry_run,
-                    "enqueued_at": job.enqueued_at.isoformat(),
-                    "position": idx + 1,
-                }
-                for idx, job in enumerate(self._queue)
-            ]
+            return [job.to_dict(idx + 1) for idx, job in enumerate(self._queue)]
 
     @property
     def is_busy(self) -> bool:
@@ -331,6 +459,7 @@ class SyncManager:
         config: Optional[AppConfig] = None,
         from_batch: bool = False,
         from_queue: bool = False,
+        job: Optional[QueuedSyncJob] = None,
     ) -> str:
         """Initiate a sync job for a single pair immediately."""
         with self._lock:
@@ -344,6 +473,7 @@ class SyncManager:
             self.active_run_id = run_id
             self.active_pair_id = pair.id
             self.active_pair_name = pair.name
+            self.active_job = job
             self._cancel_flag.clear()
             self.latest_event = None
 
@@ -361,7 +491,7 @@ class SyncManager:
             )
 
         # Launch background worker task
-        asyncio.create_task(self._execute_sync_task(pair, run_id, dry_run))
+        asyncio.create_task(self._execute_sync_task(pair, run_id, dry_run, job))
         return run_id
 
     async def start_sync_all_jobs(self, dry_run: bool = False, queue: bool = True) -> Dict[str, Any]:
@@ -444,14 +574,23 @@ class SyncManager:
         pair: SyncPairConfig,
         run_id: str,
         dry_run: bool,
+        job: Optional[QueuedSyncJob] = None,
     ) -> None:
         """Worker executing sync logic in a worker thread and persisting results."""
         backend = self.get_preferred_backend()
         loop = asyncio.get_running_loop()
+        in_pipeline = bool(job and job.pipeline_run_id)
+
+        def stamp_pipeline(evt: SyncProgressEvent) -> SyncProgressEvent:
+            if in_pipeline:
+                evt.pipeline_name = job.pipeline_name
+                evt.pipeline_step = job.step_index
+                evt.pipeline_total = job.step_total
+            return evt
 
         def progress_cb(evt: SyncProgressEvent):
             # Dispatch event to asyncio event loop
-            loop.call_soon_threadsafe(self._broadcast_event, evt)
+            loop.call_soon_threadsafe(self._broadcast_event, stamp_pipeline(evt))
 
         def cancel_check() -> bool:
             return self._cancel_flag.is_set()
@@ -512,6 +651,13 @@ class SyncManager:
             self.active_run_id = None
             self.active_pair_id = None
             self.active_pair_name = None
+            self.active_job = None
+
+        final_message = summary.error_log or f"Sync {summary.status}"
+        if in_pipeline:
+            pipeline_note = self._finish_pipeline_step(job, summary.status)
+            if pipeline_note:
+                final_message = f"{final_message} — {pipeline_note}"
 
         # Final broadcast
         final_event = SyncProgressEvent(
@@ -525,10 +671,10 @@ class SyncManager:
             files_deleted=summary.files_deleted,
             files_unchanged=summary.files_unchanged,
             bytes_transferred=summary.bytes_transferred,
-            message=summary.error_log or f"Sync {summary.status}",
+            message=final_message,
             queue_length=len(self._queue),
         )
-        self._broadcast_event(final_event)
+        self._broadcast_event(stamp_pipeline(final_event))
 
         # Process next queued job sequentially
         await self._process_next_in_queue()
@@ -560,8 +706,14 @@ class SyncManager:
 
         try:
             self._cancel_flag.clear()
-            logger.info(f"Auto-starting next queued sync job for: {pair.name} (dry_run={next_job.dry_run})")
-            await self.start_sync_job(pair, dry_run=next_job.dry_run, config=cfg, from_queue=True)
+            if next_job.pipeline_run_id:
+                logger.info(
+                    f"Pipeline '{next_job.pipeline_name}' step {next_job.step_index}/{next_job.step_total}: "
+                    f"starting '{pair.name}' (dry_run={next_job.dry_run})"
+                )
+            else:
+                logger.info(f"Auto-starting next queued sync job for: {pair.name} (dry_run={next_job.dry_run})")
+            await self.start_sync_job(pair, dry_run=next_job.dry_run, config=cfg, from_queue=True, job=next_job)
             self._broadcast_status()
         except Exception as e:
             logger.error(f"Failed to start queued sync job for pair {pair.name}: {e}")

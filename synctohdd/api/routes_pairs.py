@@ -62,11 +62,13 @@ def update_sync_pair(pair_id: str, updated: SyncPairConfig):
 def delete_sync_pair(pair_id: str):
     """Delete a sync pair from configuration."""
     config = load_config()
-    initial_len = len(config.sync_pairs)
-    config.sync_pairs = [p for p in config.sync_pairs if p.id != pair_id and p.name != pair_id]
-
-    if len(config.sync_pairs) == initial_len:
+    removed_ids = {p.id for p in config.sync_pairs if p.id == pair_id or p.name == pair_id}
+    if not removed_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sync pair not found")
+
+    config.sync_pairs = [p for p in config.sync_pairs if p.id not in removed_ids]
+    for removed_id in removed_ids:
+        config.remove_pair_from_pipelines(removed_id)
 
     save_config(config)
     return {"message": f"Sync pair '{pair_id}' deleted successfully"}

@@ -24,6 +24,10 @@
       <h2 style="font-size: 1.25rem; font-weight: 700; color: #fff; margin-top: 6px; word-break: break-word;" id="active-run-title">
         {{ sync_status.active_pair_name if sync_status.active_pair_name else 'No Sync Currently Running' }}
       </h2>
+      {% set ap = sync_status.active_pipeline %}
+      <div class="active-run-pipeline" id="active-run-pipeline" {% if not ap %}style="display: none;"{% endif %}>
+        {% if ap %}Pipeline: {{ ap.name }} &middot; Step {{ ap.step }} of {{ ap.total }}{% endif %}
+      </div>
     </div>
     <div class="active-run-stat">
       <span style="font-size: 1.8rem; font-weight: 700; color: var(--accent-primary);" id="active-progress-percent">
@@ -111,6 +115,9 @@
           <span class="badge {{ 'badge-mode' if job.dry_run else 'badge-syncing' }}">
             {{ 'Dry Run' if job.dry_run else 'Live Sync' }}
           </span>
+          {% if job.pipeline_name %}
+          <span class="badge badge-pipeline" title="Pipeline step">{{ job.pipeline_name }} &middot; {{ job.step_index }}/{{ job.step_total }}</span>
+          {% endif %}
           <span class="queue-item-sep">&bull;</span>
           <div class="queue-item-paths" title="{{ job.source }} &rarr; {{ job.destination }}">
             <span class="queue-path-text">{{ job.source }}</span>
@@ -131,7 +138,7 @@
       {% endfor %}
     {% else %}
       <div class="queue-empty-message">
-        No jobs currently waiting in the queue. Jobs queued while a sync is running will appear here.
+        No jobs currently waiting in the queue. Jobs queued while a sync is running, and the remaining steps of a running pipeline, will appear here.
       </div>
     {% endif %}
   </div>

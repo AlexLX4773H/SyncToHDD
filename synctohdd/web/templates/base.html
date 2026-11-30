@@ -18,8 +18,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/style.css?v=0.3.0">
-  <script src="/static/js/app.js?v=0.3.0" defer></script>
+  <link rel="stylesheet" href="/static/css/style.css?v=0.4.0">
+  <script src="/static/js/app.js?v=0.4.0" defer></script>
 
 </head>
 <body>
@@ -63,6 +63,16 @@
               <line x1="9" y1="14" x2="15" y2="14"/>
             </svg>
             Sync Pairs
+          </a>
+        </li>
+        <li class="nav-item {% if active_tab == 'pipelines' %}active{% endif %}">
+          <a href="/pipelines" id="nav-pipelines">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <rect x="3" y="3" width="6" height="6" rx="1"/>
+              <rect x="15" y="15" width="6" height="6" rx="1"/>
+              <path d="M6 9v3a3 3 0 0 0 3 3h6"/>
+            </svg>
+            Pipeline Jobs
           </a>
         </li>
         <li class="nav-item {% if active_tab == 'active' %}active{% endif %}">
@@ -137,6 +147,14 @@
         <line x1="9" y1="14" x2="15" y2="14"/>
       </svg>
       <span class="mobile-nav-label">Pairs</span>
+    </a>
+    <a href="/pipelines" class="mobile-nav-item {% if active_tab == 'pipelines' %}active{% endif %}" id="mobile-nav-pipelines">
+      <svg class="mobile-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+        <rect x="3" y="3" width="6" height="6" rx="1"/>
+        <rect x="15" y="15" width="6" height="6" rx="1"/>
+        <path d="M6 9v3a3 3 0 0 0 3 3h6"/>
+      </svg>
+      <span class="mobile-nav-label">Pipelines</span>
     </a>
     <a href="/active" class="mobile-nav-item {% if active_tab == 'active' %}active{% endif %}" id="mobile-nav-active">
       <div class="mobile-nav-icon-wrap">

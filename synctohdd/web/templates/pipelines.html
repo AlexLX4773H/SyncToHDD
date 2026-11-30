@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+
+{% block title %}Pipeline Jobs{% endblock %}
+{% block header_title %}Pipeline Jobs{% endblock %}
+
+{% block header_actions %}
+<a href="/pipelines/new" class="btn btn-primary" id="btn-add-pipeline">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <line x1="5" y1="12" x2="19" y2="12" />
+  </svg>
+  New Pipeline
+</a>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="pairs-toolbar">
+    <div class="pipelines-intro">
+      Each pipeline runs its sync pairs one after another. Pipelines never run in parallel: starting one while a
+      sync is active queues its steps behind the current work.
+    </div>
+    <div class="pairs-count-hint">
+      {{ rows | length }} pipeline{{ 's' if rows | length != 1 else '' }}
+    </div>
+  </div>
+
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Name / ID</th>
+          <th>Steps (run in order)</th>
+          <th>On Failure</th>
+          <th style="text-align: right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        {% set pl = row.pipeline %}
+        {% set runnable = row.steps | selectattr('pair') | list %}
+        <tr id="pipeline-row-{{ pl.id }}">
+          <td>
+            <strong style="color: #fff; font-size: 0.95rem;">{{ pl.name }}</strong>
+            <div style="font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono);">{{ pl.id }}</div>
+          </td>
+          <td>
+            {% if row.steps %}
+            <ol class="pipeline-steps">
+              {% for step in row.steps %}
+              {% if step.pair %}
+              <li class="pipeline-step-chip" title="{{ step.pair.source }} &rarr; {{ step.pair.destination }}">
+                <span class="pipeline-step-num">{{ loop.index }}</span>{{ step.pair.name }}
+              </li>
+              {% else %}
+              <li class="pipeline-step-chip missing" title="This sync pair no longer exists and will be skipped">
+                <span class="pipeline-step-num">{{ loop.index }}</span>Missing: {{ step.id }}
+              </li>
+              {% endif %}
+              {% endfor %}
+            </ol>
+            {% else %}
+            <span style="color: var(--text-muted); font-size: 0.85rem;">No steps</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if pl.stop_on_failure %}
+            <span class="badge badge-failed">Stop pipeline</span>
+            {% else %}
+            <span class="badge badge-mode">Continue</span>
+            {% endif %}
+          </td>
+          <td style="text-align: right; white-space: nowrap;">
+            <button class="btn btn-primary btn-sm" data-id="{{ pl.id }}" data-name="{{ pl.name }}"
+              onclick="runPipeline(this.dataset.id, false, this.dataset.name)"
+              title="Run every step in order (queued if a sync is active)" {% if not runnable %}disabled{% endif %}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="5 3 19 12 5 21 5 3" />
+              </svg>
+              Run
+            </button>
+            <button class="btn btn-secondary btn-sm" data-id="{{ pl.id }}" data-name="{{ pl.name }}"
+              onclick="runPipeline(this.dataset.id, true, this.dataset.name)"
+              title="Dry run every step in order" {% if not runnable %}disabled{% endif %}>
+              Dry Run
+            </button>
+            <a href="/pipelines/{{ pl.id }}/edit" class="btn btn-secondary btn-sm" title="Edit Pipeline">Edit</a>
+            <button class="btn btn-danger btn-sm" data-id="{{ pl.id }}" data-name="{{ pl.name }}"
+              onclick="deletePipeline(this.dataset.id, this.dataset.name)" title="Delete Pipeline">
+              &times;
+            </button>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="4" style="text-align: center; padding: 40px; color: var(--text-muted);">
+            No pipelines yet. Click "New Pipeline" above to chain sync pairs into a sequence.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

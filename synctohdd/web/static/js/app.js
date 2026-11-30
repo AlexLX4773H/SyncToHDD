@@ -144,15 +144,28 @@ function handleLiveProgress(event) {
     curFileEl.textContent = event.current_file ? event.current_file : (event.message || "Idle");
   }
 
-  // Append to terminal log
+  // Append to terminal log (prefixed with pipeline step context when part of a pipeline)
+  const pipelinePrefix = event.pipeline_name
+    ? `[${event.pipeline_name} ${event.pipeline_step}/${event.pipeline_total}] `
+    : "";
   const terminal = document.getElementById("live-terminal");
   if (terminal && event.message) {
     const time = new Date().toLocaleTimeString();
     const line = document.createElement("div");
     line.className = "log-entry";
-    line.innerHTML = `<span class="log-time">[${time}]</span> ${escapeHtml(event.message)}`;
+    line.innerHTML = `<span class="log-time">[${time}]</span> ${escapeHtml(pipelinePrefix + event.message)}`;
     terminal.appendChild(line);
     terminal.scrollTop = terminal.scrollHeight;
+  }
+
+  const pipelineEl = document.getElementById("active-run-pipeline");
+  if (pipelineEl) {
+    if (event.pipeline_name) {
+      pipelineEl.textContent = `Pipeline: ${event.pipeline_name} · Step ${event.pipeline_step} of ${event.pipeline_total}`;
+      pipelineEl.style.display = "";
+    } else {
+      pipelineEl.style.display = "none";
+    }
   }
 
   // Update status badge on active run page
@@ -269,6 +282,15 @@ function confirmQueueAction() {
   }
 }
 
+function pipelineBadgeHtml(job, long) {
+  if (!job.pipeline_name) return "";
+  const name = escapeHtml(job.pipeline_name);
+  const step = `${Number(job.step_index) || 0}/${Number(job.step_total) || 0}`;
+  return long
+    ? `<span class="badge badge-pipeline" style="margin-top: 4px;">Pipeline: ${name} &middot; step ${step}</span>`
+    : `<span class="badge badge-pipeline" title="Pipeline step">${name} &middot; ${step}</span>`;
+}
+
 function updateQueueUI(queue) {
   const qList = Array.isArray(queue) ? queue : [];
   window.__syncQueueLength = qList.length;
@@ -288,7 +310,7 @@ function updateQueueUI(queue) {
     if (qList.length === 0) {
       container.innerHTML = `
         <div class="queue-empty-message">
-          No jobs currently waiting in the queue. Jobs queued while a sync is running will appear here.
+          No jobs currently waiting in the queue. Jobs queued while a sync is running, and the remaining steps of a running pipeline, will appear here.
         </div>
       `;
     } else {
@@ -300,6 +322,7 @@ function updateQueueUI(queue) {
             <span class="badge ${job.dry_run ? 'badge-mode' : 'badge-syncing'}">
               ${job.dry_run ? 'Dry Run' : 'Live Sync'}
             </span>
+            ${pipelineBadgeHtml(job, false)}
             <span class="queue-item-sep">&bull;</span>
             <div class="queue-item-paths" title="${escapeHtml(job.source)} &rarr; ${escapeHtml(job.destination)}">
               <span class="queue-path-text">${escapeHtml(job.source)}</span>
@@ -365,6 +388,7 @@ function updateRecentRunsQueueRows(qList) {
             <div style="font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px;">
               Waiting in queue (position #${job.position})
             </div>
+            ${pipelineBadgeHtml(job, true)}
           </td>
           <td style="color: var(--text-secondary); font-size: 0.85rem;">
             ${escapeHtml(timeStr)}
@@ -700,6 +724,132 @@ async function testPairPaths(pairId) {
   }
 }
 
+// Pipeline Jobs
+async function runPipeline(pipelineId, dryRun = false, pipelineName = "") {
+  const label = pipelineName || pipelineId;
+  const question = dryRun ? `Dry run pipeline "${label}"?` : `Run pipeline "${label}"?`;
+  if (!confirm(`${question}\n\nIts steps will run one after another. If a sync is already active, they will be queued behind it.`)) {
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/pipelines/${encodeURIComponent(pipelineId)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dry_run: dryRun }),
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      showToast(escapeHtml(data.detail || "Failed to run pipeline"), "danger");
+      return;
+    }
+
+    showToast(escapeHtml(data.message || `Pipeline "${label}" ${data.status}`), "success");
+    if (data.status === "started") {
+      window.location.href = "/active";
+    } else {
+      fetchSyncStatus();
+    }
+  } catch (err) {
+    showToast("Error communicating with server", "danger");
+  }
+}
+
+async function deletePipeline(pipelineId, pipelineName) {
+  if (!confirm(`Delete pipeline "${pipelineName || pipelineId}"? The sync pairs it uses are not affected.`)) {
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/pipelines/${encodeURIComponent(pipelineId)}`, { method: "DELETE" });
+    if (res.ok) {
+      showToast("Pipeline deleted", "success");
+      setTimeout(() => window.location.reload(), 500);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(escapeHtml(err.detail || "Failed to delete pipeline"), "danger");
+    }
+  } catch (err) {
+    showToast("Error deleting pipeline", "danger");
+  }
+}
+
+// Pipeline step builder (pipeline_form.html)
+function pipelineStepRow(pairId) {
+  const pair = (window.__pipelinePairs || []).find((p) => p.id === pairId) || null;
+  const li = document.createElement("li");
+  li.className = pair ? "pipeline-step-row" : "pipeline-step-row missing";
+  li.innerHTML = `
+    <span class="pipeline-step-num"></span>
+    <div class="pipeline-step-info">
+      <strong class="pipeline-step-name">${escapeHtml(pair ? pair.name : `Missing pair: ${pairId}`)}</strong>
+      <span class="pipeline-step-paths">${
+        pair
+          ? `${escapeHtml(pair.source)} &rarr; ${escapeHtml(pair.destination)}`
+          : "This sync pair no longer exists. Remove this step to save."
+      }</span>
+    </div>
+    <div class="pipeline-step-actions">
+      <button type="button" class="btn btn-secondary btn-sm" data-move="-1" title="Move up" aria-label="Move step up">&uarr;</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-move="1" title="Move down" aria-label="Move step down">&darr;</button>
+      <button type="button" class="btn btn-danger btn-sm" data-remove="1" title="Remove step" aria-label="Remove step">&times;</button>
+    </div>
+    <input type="hidden" name="steps">
+  `;
+  li.querySelector('input[name="steps"]').value = pairId;
+  return li;
+}
+
+function pipelineRefreshSteps() {
+  const list = document.getElementById("pipeline-steps-list");
+  if (!list) return;
+  const rows = Array.from(list.children);
+
+  rows.forEach((row, idx) => {
+    row.querySelector(".pipeline-step-num").textContent = idx + 1;
+    row.querySelector('[data-move="-1"]').disabled = idx === 0;
+    row.querySelector('[data-move="1"]').disabled = idx === rows.length - 1;
+  });
+
+  const empty = document.getElementById("pipeline-steps-empty");
+  if (empty) empty.style.display = rows.length ? "none" : "";
+  const saveBtn = document.getElementById("btn-save-pipeline");
+  if (saveBtn) saveBtn.disabled = rows.length === 0;
+}
+
+function pipelineAddStep() {
+  const list = document.getElementById("pipeline-steps-list");
+  const select = document.getElementById("pipeline-add-select");
+  if (!list || !select || !select.value) return;
+  list.appendChild(pipelineStepRow(select.value));
+  pipelineRefreshSteps();
+}
+
+function initPipelineBuilder() {
+  const list = document.getElementById("pipeline-steps-list");
+  if (!list) return;
+
+  (window.__pipelineInitialSteps || []).forEach((pairId) => list.appendChild(pipelineStepRow(pairId)));
+
+  list.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn || !list.contains(btn)) return;
+    const row = btn.closest(".pipeline-step-row");
+
+    if (btn.dataset.remove) {
+      row.remove();
+    } else if (btn.dataset.move === "-1" && row.previousElementSibling) {
+      list.insertBefore(row, row.previousElementSibling);
+    } else if (btn.dataset.move === "1" && row.nextElementSibling) {
+      list.insertBefore(row.nextElementSibling, row);
+    }
+    pipelineRefreshSteps();
+  });
+
+  pipelineRefreshSteps();
+}
+
 // Mobile Navigation Drawer Toggle
 function toggleSidebar(forceState) {
   const sidebar = document.getElementById("sidebar-nav");
@@ -727,6 +877,7 @@ window.toggleSidebar = toggleSidebar;
 document.addEventListener("DOMContentLoaded", () => {
   initSSE();
   fetchSyncStatus();
+  initPipelineBuilder();
 
   // Close sidebar when pressing ESC
   document.addEventListener("keydown", (e) => {
